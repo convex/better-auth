@@ -694,14 +694,20 @@ const generateQuery = (
     return filterByWhere(
       doc,
       args.where,
-      // Apply the predicates left over after the index lookup.
+      // Apply the predicates left over after the index lookup, including any
+      // `in` clauses that paginate did not expand into equality branches.
       (w) =>
         isNullEq(w) ||
         isCreatedAtRange(w) ||
         (w.operator &&
-          ["contains", "starts_with", "ends_with", "ne", "not_in"].includes(
-            w.operator
-          ))
+          [
+            "contains",
+            "starts_with",
+            "ends_with",
+            "ne",
+            "in",
+            "not_in",
+          ].includes(w.operator))
     );
   });
   return filteredQuery;
