@@ -105,7 +105,7 @@
   "devDependencies": {
     "@better-auth/core": "1.7.25",
     "@better-auth/test-utils": "1.7.25",
-    "@changesets/changelog-github": "1.0.1",
+    "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.0.3",
     "@convex-dev/eslint-plugin": "2.0.0",
     "@edge-runtime/vm": "5.0.0",
