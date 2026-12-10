@@ -113,7 +113,7 @@
     "@eslint/js": "9.39.4",
     "@tanstack/react-start": "1.168.60",
     "@types/common-tags": "1.8.4",
-    "@types/node": "24.12.3",
+    "@types/node": "26.6.11",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@types/react-test-renderer": "19.1.0",
