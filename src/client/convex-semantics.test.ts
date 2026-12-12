@@ -1845,6 +1845,147 @@ describe("an id ne and a createdAt bound on an indexed query", () => {
   });
 });
 
+describe("stored createdAt ranges", () => {
+  const at = 1_700_000_000_000;
+  const createdAtBound = {
+    field: "createdAt",
+    operator: "lte",
+    value: at,
+  } satisfies Where;
+
+  const seed = (h: Harness) => {
+    const row = (createdAt: number, expiresAt: number) => ({
+      identifier: "otp",
+      value: "v",
+      createdAt,
+      updatedAt: createdAt,
+      expiresAt,
+    });
+    return h.insertMany("verification", [
+      row(at + 1, at + 10),
+      row(at, at + 10),
+      row(at - 1, at + 2),
+      row(at - 2, at + 7),
+    ]);
+  };
+
+  it("filters a standalone range by the stored timestamp", async () => {
+    const h = await setup();
+    const [, active, expired, earlierExpiry] = await seed(h);
+    const rows = await h.adapter.findMany<Row>({
+      model: "verification",
+      where: [createdAtBound],
+    });
+
+    expect(sortedIds(rows)).toEqual([active!, expired!, earlierExpiry!].sort());
+  });
+
+  it("combines a stored creation bound with an indexed expiry bound", async () => {
+    const h = await setup();
+    const [, active, , earlierExpiry] = await seed(h);
+    const rows = await h.adapter.findMany<Row>({
+      model: "verification",
+      where: [
+        createdAtBound,
+        { field: "expiresAt", operator: "gt", value: at + 5 },
+      ],
+      sortBy: { field: "expiresAt", direction: "asc" },
+    });
+
+    expect(rows.map((row) => row.id)).toEqual([earlierExpiry!, active!]);
+    expect(rows.map((row) => row.expiresAt)).toEqual([at + 7, at + 10]);
+  });
+});
+
+describe("multiple in predicates with a stored createdAt bound", () => {
+  const at = 1_700_000_000_000;
+  const provider = {
+    field: "providerId",
+    operator: "in",
+    value: ["google", "github"],
+  } satisfies Where;
+  const user = {
+    field: "userId",
+    operator: "in",
+    value: ["u1", "u3"],
+  } satisfies Where;
+
+  const seed = async (h: Harness) => {
+    const row = (providerId: string, userId: string, createdAt = at) => ({
+      accountId: `${providerId}-${userId}-${createdAt}`,
+      providerId,
+      userId,
+      accessToken: "original",
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const ids = await h.insertMany("account", [
+      row("google", "u1"),
+      row("github", "u3"),
+      row("google", "u3"),
+      row("google", "u2"),
+      row("github", "u2"),
+      row("microsoft", "u1"),
+      row("microsoft", "u3"),
+      row("google", "u1", at + 1),
+    ]);
+    return { matching: ids.slice(0, 3).sort(), other: ids.slice(3).sort() };
+  };
+
+  for (const first of ["provider", "user"]) {
+    describe(`expanding the ${first} predicate first`, () => {
+      const where: Where[] = [
+        ...(first === "provider" ? [provider, user] : [user, provider]),
+        { field: "createdAt", operator: "lte", value: at },
+      ];
+
+      it("findMany and count preserve the remaining in predicate", async () => {
+        const h = await setup();
+        const { matching } = await seed(h);
+        const rows = await h.adapter.findMany<Row>({ model: "account", where });
+        expect(sortedIds(rows)).toEqual(matching);
+        expect(await h.adapter.count({ model: "account", where })).toBe(3);
+      });
+
+      it("an empty remaining in predicate matches no rows", async () => {
+        const h = await setup();
+        await seed(h);
+        const rows = await h.adapter.findMany<Row>({
+          model: "account",
+          where: where.map((clause, index) =>
+            index === 1 ? { ...clause, value: [] } : clause
+          ),
+        });
+        expect(rows).toEqual([]);
+      });
+
+      it("updateMany changes only the matching accounts", async () => {
+        const h = await setup();
+        const { matching } = await seed(h);
+        expect(
+          await h.adapter.updateMany({
+            model: "account",
+            where,
+            update: { accessToken: "updated" },
+          })
+        ).toBe(3);
+        for (const doc of await h.collect("account")) {
+          expect(doc.accessToken).toBe(
+            matching.includes(String(doc._id)) ? "updated" : "original"
+          );
+        }
+      });
+
+      it("deleteMany leaves all nonmatching accounts intact", async () => {
+        const h = await setup();
+        const { other } = await seed(h);
+        expect(await h.adapter.deleteMany({ model: "account", where })).toBe(3);
+        expect(docIds(await h.collect("account"))).toEqual(other);
+      });
+    });
+  }
+});
+
 describe("findOne with OR clauses", () => {
   const seed = (h: Harness) =>
     h.insertMany("nullable", [{ plain: "a" }, { plain: "b" }]);
