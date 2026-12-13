@@ -121,7 +121,7 @@
     "better-auth": "1.7.25",
     "chokidar-cli": "3.0.0",
     "concurrently": "10.0.3",
-    "convex": "1.46.0",
+    "convex": "1.48.0",
     "convex-test": "0.0.62",
     "eslint": "9.39.4",
     "eslint-plugin-import": "2.32.0",
