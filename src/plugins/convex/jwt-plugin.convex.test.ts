@@ -111,20 +111,89 @@ describe("convex plugin next to the jwt plugin, on the Convex adapter", () => {
     expect((await get("/token")).status).toBe(200);
   });
 
-  it("recovers from a legacy key of the wrong material with jwksRotateOnTokenGenerationError", async () => {
-    const { t, get, jwksRows } = await makeAuth({
+  it("keeps a legacy EdDSA key when signing and rotating RS256 keys", async () => {
+    const { auth, t, get, jwksRows } = await makeAuth({
       jwksRotateOnTokenGenerationError: true,
     });
-    // A 0.10-era key: EdDSA material stored without an alg
     expect((await get("/jwks")).status).toBe(200);
     const [legacy] = await jwksRows();
     await t.run(async (ctx) => {
       await ctx.db.patch("jwks", legacy._id, { alg: null });
     });
+
     const res = await get("/convex/token");
     expect(res.status, await res.clone().text()).toBe(200);
-    expect(decodeProtectedHeader((await res.json()).token).alg).toBe("RS256");
+    const { token } = await res.json();
+    const published = await (await get("/convex/jwks")).json();
+    expect(published.keys).toMatchObject([{ alg: "RS256", kty: "RSA" }]);
+    await jwtVerify(token, createLocalJWKSet(published), {
+      algorithms: ["RS256"],
+    });
+
+    const [rotated] = await auth.api.rotateKeys();
+    expect(rotated.id).not.toBe(decodeProtectedHeader(token).kid);
+    expect(JSON.parse(rotated.publicKey).kty).toBe("RSA");
     const rows = await jwksRows();
-    expect(rows.map((k) => k.alg)).toEqual(["RS256"]);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((k) => k._id === legacy._id)?.alg).toBeNull();
   });
+
+  it("exports an RSA key even when only a legacy EdDSA key exists", async () => {
+    const { auth, t, get, jwksRows } = await makeAuth();
+    await get("/jwks");
+    const [legacy] = await jwksRows();
+    await t.run(async (ctx) => {
+      await ctx.db.patch("jwks", legacy._id, { alg: null });
+    });
+
+    const [key] = await auth.api.getLatestJwks();
+    expect(key.alg).toBe("RS256");
+    expect(JSON.parse(key.publicKey).kty).toBe("RSA");
+    expect(key.id).not.toBe(legacy._id);
+
+    // Older RSA keys also lack an alg. Reuse them until explicitly rotated.
+    await t.run(async (ctx) => {
+      const id = ctx.db.normalizeId("jwks", key.id);
+      if (!id) throw new Error("Expected a stored JWKS id");
+      await ctx.db.patch("jwks", id, { alg: null });
+    });
+    expect((await auth.api.getLatestJwks())[0].id).toBe(key.id);
+    const { token } = await (await get("/convex/token")).json();
+    expect(decodeProtectedHeader(token).kid).toBe(key.id);
+    await auth.api.rotateKeys();
+    const rows = await jwksRows();
+    expect(rows.some((k) => k._id === key.id)).toBe(false);
+    expect(rows.some((k) => k._id === legacy._id)).toBe(true);
+  });
+
+  it.each([false, true])(
+    "handles a mislabeled key with jwksRotateOnTokenGenerationError=%s",
+    async (rotate) => {
+      const { t, get, jwksRows } = await makeAuth({
+        jwksRotateOnTokenGenerationError: rotate,
+      });
+      // Unlike an untagged legacy key, an explicit RS256 label selects this
+      // EdDSA key for signing and triggers a real signing error.
+      await get("/jwks");
+      const [wrong] = await jwksRows();
+      await t.run(async (ctx) => {
+        await ctx.db.patch("jwks", wrong._id, { alg: "RS256" });
+      });
+      const res = await get("/convex/token");
+      if (!rotate) {
+        expect(res.status).toBe(500);
+        expect((await jwksRows()).map((k) => k._id)).toEqual([wrong._id]);
+        return;
+      }
+      expect(res.status, await res.clone().text()).toBe(200);
+      const { token } = await res.json();
+      const published = await (await get("/convex/jwks")).json();
+      await jwtVerify(token, createLocalJWKSet(published), {
+        algorithms: ["RS256"],
+      });
+      const rows = await jwksRows();
+      expect(rows.map((k) => k.alg)).toEqual(["RS256"]);
+      expect(rows[0]._id).not.toBe(wrong._id);
+    }
+  );
 });
