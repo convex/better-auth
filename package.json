@@ -103,8 +103,8 @@
     "react": "^18.3.1 || ^19.0.0"
   },
   "devDependencies": {
-    "@better-auth/core": "1.7.30",
-    "@better-auth/test-utils": "1.7.30",
+    "@better-auth/core": "1.7.25",
+    "@better-auth/test-utils": "1.7.25",
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
     "@convex-dev/eslint-plugin": "2.0.0",
@@ -118,7 +118,7 @@
     "@types/react-dom": "19.3.0",
     "@types/react-test-renderer": "19.3.1",
     "@types/semver": "7.8.0",
-    "better-auth": "1.7.30",
+    "better-auth": "1.7.25",
     "chokidar-cli": "3.0.0",
     "concurrently": "10.1.0",
     "convex": "1.51.2",
