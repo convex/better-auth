@@ -111,20 +111,45 @@ describe("convex plugin next to the jwt plugin, on the Convex adapter", () => {
     expect((await get("/token")).status).toBe(200);
   });
 
-  it("recovers from a legacy key of the wrong material with jwksRotateOnTokenGenerationError", async () => {
-    const { t, get, jwksRows } = await makeAuth({
-      jwksRotateOnTokenGenerationError: true,
-    });
-    // A 0.10-era key: EdDSA material stored without an alg
+  it("leaves a legacy EdDSA key intact when signing with RS256", async () => {
+    const { t, get, jwksRows } = await makeAuth();
     expect((await get("/jwks")).status).toBe(200);
     const [legacy] = await jwksRows();
     await t.run(async (ctx) => {
       await ctx.db.patch("jwks", legacy._id, { alg: null });
+    });
+
+    // Better Auth now infers EdDSA from the key's curve even without an alg.
+    const res = await get("/convex/token");
+    expect(res.status, await res.clone().text()).toBe(200);
+    const { token } = await res.json();
+    const convexJwks = await (await get("/convex/jwks")).json();
+    expect(convexJwks.keys.map((k: { alg: string }) => k.alg)).toEqual([
+      "RS256",
+    ]);
+    await expect(
+      jwtVerify(token, createLocalJWKSet(convexJwks), { algorithms: ["RS256"] })
+    ).resolves.toBeTruthy();
+    const rows = await jwksRows();
+    expect(rows).toHaveLength(2);
+    expect(rows.find((k) => k._id === legacy._id)?.alg).toBeNull();
+  });
+
+  it("recovers from a mislabeled key with jwksRotateOnTokenGenerationError", async () => {
+    const { t, get, jwksRows } = await makeAuth({
+      jwksRotateOnTokenGenerationError: true,
+    });
+    // Force a signing error with EdDSA material explicitly labeled RS256.
+    expect((await get("/jwks")).status).toBe(200);
+    const [mislabeled] = await jwksRows();
+    await t.run(async (ctx) => {
+      await ctx.db.patch("jwks", mislabeled._id, { alg: "RS256" });
     });
     const res = await get("/convex/token");
     expect(res.status, await res.clone().text()).toBe(200);
     expect(decodeProtectedHeader((await res.json()).token).alg).toBe("RS256");
     const rows = await jwksRows();
     expect(rows.map((k) => k.alg)).toEqual(["RS256"]);
+    expect(rows[0]._id).not.toBe(mislabeled._id);
   });
 });
