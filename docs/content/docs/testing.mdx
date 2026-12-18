@@ -1,0 +1,110 @@
+---
+title: Testing social sign-in
+description:
+  Run end-to-end tests of GitHub and Google sign-in without real OAuth apps.
+---
+
+End-to-end tests can't sign in through real GitHub or Google. Bot checks block
+headless browsers, and every environment needs its own OAuth app and callback
+URL. On development and test deployments, you can point Better Auth's social
+providers at a mock OAuth provider instead. This page uses
+[Mockatoo](https://mockatoo.globalunderdog.com), a free hosted mock of Google,
+GitHub, Microsoft, Apple, Discord, LinkedIn, X and Facebook.
+
+## Gate on a deployment variable
+
+Convex bundles functions with `process.env.NODE_ENV` set to `"production"` on
+every deployment, dev deployments included, so a `NODE_ENV` check can't tell
+them apart. Use a Convex environment variable that only your dev and CI
+deployments set:
+
+```bash
+npx convex env set MOCK_OAUTH true
+```
+
+<Callout type="warn">
+  Never set `MOCK_OAUTH` on your production deployment.
+</Callout>
+
+## Install the connector
+
+```npm
+npm install -D @mockatoo/connect-better-auth
+```
+
+It has one Better Auth plugin per provider (`mockGitHub`, `mockGoogle`, and so
+on). Each keeps Better Auth's own provider code and swaps only the endpoints, so
+the provider id and the callback path (`/api/auth/callback/github`) stay the
+same.
+
+## Configure Better Auth
+
+```ts title="convex/auth.ts"
+// [!code ++]
+import { mockGitHub } from "@mockatoo/connect-better-auth";
+
+// [!code ++]
+const mockOAuth = process.env.MOCK_OAUTH === "true";
+const github = {
+  clientId: process.env.GITHUB_CLIENT_ID as string,
+  clientSecret: process.env.GITHUB_CLIENT_SECRET as string,
+};
+
+export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
+  ({
+    // ...
+    socialProviders: mockOAuth ? {} : { github }, // [!code highlight]
+    plugins: [
+      ...(mockOAuth ? [mockGitHub(github)] : []), // [!code ++]
+      convex({ authConfig }),
+    ],
+  }) satisfies BetterAuthOptions;
+```
+
+Client code doesn't change: `authClient.signIn.social({ provider: "github" })`
+still works. The mock ignores `clientId` and `clientSecret`, so the same options
+work in both modes. Other providers work the same way with `mockGoogle`,
+`mockMicrosoft`, `mockApple`, `mockDiscord`, `mockLinkedIn`, `mockTwitter` and
+`mockFacebook`. This also works with the `crossDomain` plugin for React SPAs:
+the callback still goes to your Convex site URL.
+
+## Sign in from Playwright
+
+Create a free test account at
+[app.mockatoo.globalunderdog.com](https://app.mockatoo.globalunderdog.com) and
+save its email and password as `MOCKATOO_TEST_EMAIL` and
+`MOCKATOO_TEST_PASSWORD` in your local environment and CI secrets.
+
+```ts title="e2e/github-sign-in.spec.ts"
+import { randomUUID } from "node:crypto";
+import { test, expect } from "@playwright/test";
+
+const email = process.env.MOCKATOO_TEST_EMAIL;
+const password = process.env.MOCKATOO_TEST_PASSWORD;
+
+test("sign in with GitHub", async ({ page }) => {
+  test.skip(!email || !password, "MOCKATOO_TEST_EMAIL/PASSWORD not set");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sign in with GitHub" }).click();
+  await page.waitForURL(/^https:\/\/app\.mockatoo\.globalunderdog\.com\//);
+
+  // A new address on each run signs up a fresh user
+  await page.locator("#email").fill(email!.replace("@", `+${randomUUID()}@`));
+  await page.locator("#password").fill(password!);
+  await page.getByRole("button", { name: "Log in with password" }).click();
+  await page.getByRole("button", { name: "Authorize" }).click();
+
+  // Replace with whatever your app shows once signed in
+  await expect(page.getByText("Sign out")).toBeVisible();
+});
+```
+
+The test skips when the credentials are missing, so CI without them stays green.
+Wait for the redirect before filling the form if your own sign-in page also has
+an `#email` field.
+
+Tagged addresses such as `you+unverified@example.com` test edge cases like an
+unverified email. See
+[OAuth failure testing](https://mockatoo.globalunderdog.com/learn/oauth-failure-testing)
+and the [Playwright guide](https://mockatoo.globalunderdog.com/docs/playwright).
