@@ -184,6 +184,15 @@ export const convex = (opts: {
     },
   } satisfies JwtOptions;
   const jwks = opts.jwks ? JSON.parse(opts.jwks) : undefined;
+  // Other JWT plugins share this table. Older Better Auth versions treat
+  // every untagged key as the configured algorithm. Check the public key
+  // before signing, exporting or deleting any of those legacy rows.
+  const alg = jwtOptions.jwks.keyPairConfig.alg;
+  const isConvexKey = (key: Jwk) => {
+    if (key.alg != null) return key.alg === alg;
+    const { kty, crv } = JSON.parse(key.publicKey);
+    return alg === "RS256" ? kty === "RSA" : kty === "OKP" && crv === "Ed25519";
+  };
   const jwt = jwtPlugin({
     ...jwtOptions,
     adapter: {
@@ -212,7 +221,7 @@ export const convex = (opts: {
             direction: "desc",
           },
         });
-        return keys.map((key) => ({
+        return keys.filter(isConvexKey).map((key) => ({
           ...key,
           createdAt: new Date(key.createdAt),
           ...(key.expiresAt ? { expiresAt: new Date(key.expiresAt) } : {}),
@@ -220,15 +229,6 @@ export const convex = (opts: {
       },
     },
   });
-  // The jwks table is shared with Better Auth's jwt plugin when an app adds
-  // it, and its keys can be of another algorithm. Convex accepts only the
-  // algorithm in the auth config, so the Convex JWT is signed with that
-  // algorithm pinned (as Better Auth's oauthProvider does), and only keys of
-  // that algorithm are published, exported and rotated. Keys without an alg
-  // predate the column and count as the configured one, as in Better Auth.
-  const alg = jwtOptions.jwks.keyPairConfig.alg;
-  const isConvexKey = (key: { alg?: string | null }) =>
-    key.alg == null || key.alg === alg;
   const findConvexKeys = async (ctx: {
     context: { adapter: { findMany: (args: any) => Promise<unknown> } };
   }) =>
@@ -592,7 +592,7 @@ export const convex = (opts: {
                 returnHeaders: false,
                 returnStatus: false,
               })
-            ).keys.filter(isConvexKey);
+            ).keys.filter((key) => key.alg === alg);
           // Only the keys Convex JWTs are signed with
           let keys = await getKeys();
           if (keys.length === 0 && !opts.jwks) {
