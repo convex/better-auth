@@ -61,6 +61,14 @@ const handler = async (request: Request, siteUrl: string) => {
     requestUrl.protocol.replace(/:$/, "")
   );
 
+  // fetch overwrites Sec-Fetch-Mode, which Better Auth reads to tell a page
+  // navigation from a browser fetch, so the original travels separately.
+  headers.delete("x-better-auth-forwarded-sec-fetch-mode");
+  const fetchMode = request.headers.get("sec-fetch-mode");
+  if (fetchMode) {
+    headers.set("x-better-auth-forwarded-sec-fetch-mode", fetchMode);
+  }
+
   const init: RequestInit = {
     headers,
     method: request.method,

@@ -317,6 +317,22 @@ describe("createClient route registration", () => {
       expect(await request.json()).toEqual({ email: "a@b.co" });
     });
 
+    it("restores the Sec-Fetch-Mode a proxy handler forwarded", async () => {
+      const request = await callHandler([], {
+        "sec-fetch-mode": "cors",
+        "x-better-auth-forwarded-sec-fetch-mode": "navigate",
+      });
+      expect(request.headers.get("sec-fetch-mode")).toBe("navigate");
+      expect(
+        request.headers.get("x-better-auth-forwarded-sec-fetch-mode")
+      ).toBeNull();
+    });
+
+    it("keeps Sec-Fetch-Mode when no original was forwarded", async () => {
+      const request = await callHandler([], { "sec-fetch-mode": "cors" });
+      expect(request.headers.get("sec-fetch-mode")).toBe("cors");
+    });
+
     it("honors exact origins returned by a trustedOrigins function", async () => {
       const request = await callHandler(
         (request?: Request) =>

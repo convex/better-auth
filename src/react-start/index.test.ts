@@ -98,6 +98,33 @@ describe("convexBetterAuthReactStart handler", () => {
     expect(headers.get("x-better-auth-forwarded-proto")).toBe("https");
   });
 
+  it("sends the browser's Sec-Fetch-Mode in its own header", async () => {
+    // fetch overwrites Sec-Fetch-Mode on the outgoing request
+    const { handler, fetchSpy } = setup();
+    const request = new Request(
+      "https://app.example.com/api/auth/oauth2/authorize",
+      { headers: { "sec-fetch-mode": "navigate" } }
+    );
+    await handler(request);
+    expect(
+      headersOf(fetchSpy).get("x-better-auth-forwarded-sec-fetch-mode")
+    ).toBe("navigate");
+  });
+
+  it("drops a forwarded Sec-Fetch-Mode the request arrived with", async () => {
+    const { handler, fetchSpy } = setup();
+    const request = new Request(
+      "https://app.example.com/api/auth/get-session",
+      {
+        headers: { "x-better-auth-forwarded-sec-fetch-mode": "navigate" },
+      }
+    );
+    await handler(request);
+    expect(
+      headersOf(fetchSpy).get("x-better-auth-forwarded-sec-fetch-mode")
+    ).toBeNull();
+  });
+
   it("streams the request body with duplex: half", async () => {
     const { handler, fetchSpy } = setup();
     const request = new Request(
