@@ -207,6 +207,12 @@ const normalizeRequestOrigin = (
   headers.set("x-forwarded-proto", target.protocol.slice(0, -1));
   headers.delete("x-better-auth-forwarded-host");
   headers.delete("x-better-auth-forwarded-proto");
+  // A framework proxy handler's fetch overwrote the browser's Sec-Fetch-Mode
+  const fetchMode = headers.get("x-better-auth-forwarded-sec-fetch-mode");
+  if (fetchMode) {
+    headers.set("sec-fetch-mode", fetchMode);
+    headers.delete("x-better-auth-forwarded-sec-fetch-mode");
+  }
   return new Request(`${origin}${url.pathname}${url.search}`, {
     method: request.method,
     headers,
