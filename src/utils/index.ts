@@ -35,6 +35,7 @@ type RegisterableAuth = {
       trustedOrigins?: TrustedOriginsOption;
       [key: string]: unknown;
     };
+    isTrustedOrigin?: (url: string) => boolean;
   }>;
 };
 

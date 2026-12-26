@@ -108,4 +108,5 @@ If your Better Auth config uses the default `/api/auth` path, you can omit
 `basePath`.
 
 If you use CORS, pass `trustedOrigins` so the `OPTIONS` handler can respond
-without loading Better Auth.
+without loading Better Auth. If the list has wildcard entries, Better Auth is
+still loaded for origins that no exact entry covers.

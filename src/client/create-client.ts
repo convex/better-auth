@@ -129,6 +129,37 @@ const exactTrustedOrigins = async (
   return trusted;
 };
 
+// The allow-list for the CORS router, which only matches an exact origin, `*`
+// or `*.domain`. Better Auth accepts more wildcard patterns, so it decides
+// whether the request's origin matches one of those.
+const corsAllowedOrigins = async (
+  trustedOriginsOption: TrustedOriginsOption,
+  getAuth: () => {
+    $context: Promise<{ isTrustedOrigin?: (url: string) => boolean }>;
+  },
+  request: Request
+) => {
+  const trustedOrigins = (
+    Array.isArray(trustedOriginsOption)
+      ? trustedOriginsOption
+      : await trustedOriginsOption(request)
+  ).filter((origin): origin is string => typeof origin === "string");
+  const patterns = trustedOrigins.filter((origin) => /[*?]/.test(origin));
+  const requestOrigin = request.headers.get("origin");
+  if (
+    !requestOrigin ||
+    patterns.length === 0 ||
+    trustedOrigins.includes(requestOrigin)
+  ) {
+    return trustedOrigins;
+  }
+  // isTrustedOrigin checks the trustedOrigins of the context it is called on
+  const ctx = { ...(await getAuth().$context), trustedOrigins: patterns };
+  return ctx.isTrustedOrigin?.(requestOrigin)
+    ? [...trustedOrigins, requestOrigin]
+    : trustedOrigins;
+};
+
 // Normalized `scheme://host` for an http(s) URL or origin string, or null.
 const parseHttpOrigin = (value: string) => {
   try {
@@ -594,20 +625,12 @@ export const createClient = <
             (await staticAuth.$context).options.trustedOrigins ??
             [];
           trustedOriginsOption = resolvedTrustedOrigins;
-          const rawOrigins = Array.isArray(resolvedTrustedOrigins)
-            ? resolvedTrustedOrigins
-            : await resolvedTrustedOrigins(request);
-          const trustedOrigins = rawOrigins.filter(
-            (origin): origin is string => typeof origin === "string"
+          const trustedOrigins = await corsAllowedOrigins(
+            resolvedTrustedOrigins,
+            () => staticAuth,
+            request
           );
-          return trustedOrigins
-            .map((origin) =>
-              // Strip trailing wildcards, unsupported for allowedOrigins
-              origin.endsWith("*") && origin.length > 1
-                ? origin.slice(0, -1)
-                : origin
-            )
-            .concat(corsOpts.allowedOrigins ?? []);
+          return trustedOrigins.concat(corsOpts.allowedOrigins ?? []);
         },
         allowCredentials: true,
         allowedHeaders: [
@@ -712,20 +735,12 @@ export const createClient = <
             (await getRegistrationAuth().$context).options.trustedOrigins ??
             [];
           trustedOriginsOption = resolvedTrustedOrigins;
-          const rawOrigins = Array.isArray(resolvedTrustedOrigins)
-            ? resolvedTrustedOrigins
-            : await resolvedTrustedOrigins(request);
-          const trustedOrigins = rawOrigins.filter(
-            (origin): origin is string => typeof origin === "string"
+          const trustedOrigins = await corsAllowedOrigins(
+            resolvedTrustedOrigins,
+            getRegistrationAuth,
+            request
           );
-          return trustedOrigins
-            .map((origin) =>
-              // Strip trailing wildcards, unsupported for allowedOrigins
-              origin.endsWith("*") && origin.length > 1
-                ? origin.slice(0, -1)
-                : origin
-            )
-            .concat(corsOpts.allowedOrigins ?? []);
+          return trustedOrigins.concat(corsOpts.allowedOrigins ?? []);
         },
         allowCredentials: true,
         allowedHeaders: [
