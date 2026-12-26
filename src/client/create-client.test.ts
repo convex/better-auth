@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { httpRouter } from "convex/server";
+import { betterAuth } from "better-auth/minimal";
+import { memoryAdapter } from "better-auth/adapters/memory";
 import { createClient } from "./create-client.js";
 import type { TrustedOriginsOption } from "../utils/index.js";
 
@@ -370,6 +372,89 @@ describe("createClient route registration", () => {
     );
     expect(createAuth).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("createClient CORS for wildcard trustedOrigins", () => {
+  const preflight = async (
+    register: "registerRoutes" | "registerRoutesLazy",
+    trustedOrigins: string[] | (() => string[]),
+    origin: string
+  ) => {
+    const http = httpRouter();
+    const createAuth = () =>
+      betterAuth({
+        baseURL: "https://deployment.convex.site",
+        basePath: "/api/auth",
+        secret: "test-secret-at-least-thirty-two-characters-long",
+        database: memoryAdapter({}),
+        logger: { disabled: true },
+        trustedOrigins,
+      });
+    createClient(component)[register](http, createAuth as any, { cors: true });
+    const response = await getRouteHandler(
+      http,
+      "/api/auth/sign-in/email",
+      "OPTIONS"
+    )!._handler(
+      {},
+      new Request("https://deployment.convex.site/api/auth/sign-in/email", {
+        method: "OPTIONS",
+        headers: { origin, "access-control-request-method": "POST" },
+      })
+    );
+    return response.headers.get("access-control-allow-origin");
+  };
+
+  it("registerRoutesLazy doesn't load auth for an exact origin beside a wildcard", async () => {
+    const http = httpRouter();
+    const createAuth = vi.fn();
+    createClient(component).registerRoutesLazy(http, createAuth as any, {
+      cors: true,
+      trustedOrigins: ["https://app.example.com", "http://localhost:*"],
+    });
+    const response = await getRouteHandler(
+      http,
+      "/api/auth/test",
+      "OPTIONS"
+    )!._handler(
+      {},
+      new Request("https://deployment.convex.site/api/auth/test", {
+        method: "OPTIONS",
+        headers: {
+          origin: "https://app.example.com",
+          "access-control-request-method": "GET",
+        },
+      })
+    );
+    expect(response.headers.get("access-control-allow-origin")).toBe(
+      "https://app.example.com"
+    );
+    expect(createAuth).not.toHaveBeenCalled();
+  });
+
+  describe.each(["registerRoutes", "registerRoutesLazy"] as const)(
+    "%s",
+    (register) => {
+      it.each([
+        ["http://127.0.0.1:*", "http://127.0.0.1:5173"],
+        ["http://localhost:*", "http://localhost:3000"],
+        ["https://*.example.com", "https://app.example.com"],
+        ["*.example.com", "https://app.example.com"],
+      ])("%s allows %s", async (pattern, origin) => {
+        expect(await preflight(register, [pattern], origin)).toBe(origin);
+        expect(await preflight(register, () => [pattern], origin)).toBe(origin);
+      });
+
+      it.each([
+        ["http://127.0.0.1:*", "http://127.0.0.1.evil.com"],
+        ["http://localhost:*", "https://localhost:3000"],
+        ["https://*.example.com", "https://example.com.evil.com"],
+        ["https://*.example.com", "http://app.example.com"],
+      ])("%s doesn't allow %s", async (pattern, origin) => {
+        expect(await preflight(register, [pattern], origin)).toBeNull();
+      });
+    }
+  );
 });
 
 describe("createClient verbose logging", () => {
