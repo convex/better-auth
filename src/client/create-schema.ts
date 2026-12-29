@@ -76,15 +76,12 @@ const mergedIndexFields = (
       // Convex indexes are matched by sorted field prefix (see findIndex in
       // adapter-utils), so compound indexes are emitted in sorted field order.
       const sorted = (index: string[]) => [...index].sort();
-      const manualIndexes = (
-        indexFields[key as keyof typeof indexFields] ?? []
-      ).map((index) =>
-        sorted(
-          typeof index === "string"
-            ? [fieldName(index)]
-            : index.map((i) => fieldName(i))
-        )
-      );
+      // Some indexed fields come from a plugin (`user.userId` from convex()),
+      // so skip indexes on fields this table doesn't declare.
+      const manualIndexes = (indexFields[key as keyof typeof indexFields] ?? [])
+        .map((index) => (typeof index === "string" ? [index] : index))
+        .filter((index) => index.every((field) => field in table.fields))
+        .map((index) => sorted(index.map((field) => fieldName(field))));
       // Table-level indexes declared by Better Auth core or plugins (1.7
       // `indexes: [{ fields, unique }]`), in declared order.
       const schemaIndexes = (table.indexes ?? []).map((index) =>
