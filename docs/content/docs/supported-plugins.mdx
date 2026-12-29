@@ -36,6 +36,6 @@ have only partial support (even when Local Install is used):
   such as `private_key_jwt`, aren't supported. Register routes with
   [`registerRoutesLazy()`](/api/component-client#registerrouteslazy), because
   `registerRoutes()` logs a harmless ``could not seed `resources` at startup``
-  error on HTTP actions.
+  error each time `convex/http.ts` loads.
 - [MCP](https://www.better-auth.com/docs/plugins/mcp) - built on the OAuth
   Provider plugin.
