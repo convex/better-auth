@@ -87,7 +87,9 @@ export const getUserProfile = query({
 
 Registers Better Auth HTTP handlers without initializing Better Auth during
 route registration. This reduces memory usage in `convex/http.ts`, which can
-prevent out-of-memory errors during deploy.
+prevent out-of-memory errors during deploy. It also avoids errors from plugins
+that use the database when they initialize, such as OAuth Provider and MCP,
+since there is no database to use during route registration.
 
 ```ts
 import { httpRouter } from "convex/server";

@@ -33,6 +33,9 @@ have only partial support (even when Local Install is used):
   how Convex transactions work.
 - [OAuth Provider](https://www.better-auth.com/docs/plugins/oauth-provider) -
   minimally supported, without guarantees. Features added in Better Auth 1.7,
-  such as `private_key_jwt`, aren't supported.
+  such as `private_key_jwt`, aren't supported. Register routes with
+  [`registerRoutesLazy()`](/api/component-client#registerrouteslazy), because
+  `registerRoutes()` logs a harmless ``could not seed `resources` at startup``
+  error each time `convex/http.ts` loads.
 - [MCP](https://www.better-auth.com/docs/plugins/mcp) - built on the OAuth
   Provider plugin.
