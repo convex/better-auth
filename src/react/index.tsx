@@ -27,7 +27,9 @@ export type AuthClient = {
       user?: unknown;
     } | null;
     isPending: boolean;
+    isRefetching?: boolean;
   };
+  $store?: { atoms: Record<string, any> };
   getSession: (...args: any[]) => Promise<unknown>;
   convex: {
     token: (...args: any[]) => Promise<any>;
@@ -137,8 +139,28 @@ function useUseAuthFromBetterAuth(
   return useMemo(
     () =>
       function useAuthFromBetterAuth() {
-        const { data: session, isPending: isSessionPending } =
-          authClient.useSession();
+        const {
+          data: session,
+          isPending: isSessionPending,
+          isRefetching: isSessionRefetching,
+        } = authClient.useSession();
+        // Signed out, Better Auth reports every session fetch as pending. Only
+        // the first one, and those that follow an auth change such as sign-in,
+        // are loading states. The rest are background checks (tab focus, back
+        // online) and must not unmount what <Unauthenticated> renders.
+        const [isAwaitingSession, setIsAwaitingSession] = useState(true);
+        useEffect(
+          () =>
+            authClient.$store?.atoms.$sessionSignal?.listen(() =>
+              setIsAwaitingSession(true)
+            ),
+          []
+        );
+        useEffect(() => {
+          if (isSessionRefetching) {
+            return () => setIsAwaitingSession(false);
+          }
+        }, [isSessionRefetching]);
         // The SSR token stands in for the session until it first loads.
         const [ssrToken, setSsrToken] = useState<CachedToken | null>(() => {
           const token = initialTokenUsed ? null : initialToken;
@@ -211,11 +233,17 @@ function useUseAuthFromBetterAuth(
         );
         return useMemo(
           () => ({
-            isLoading: isSessionPending && !isAuthenticated,
+            isLoading:
+              isSessionPending && isAwaitingSession && !isAuthenticated,
             isAuthenticated,
             fetchAccessToken,
           }),
-          [isSessionPending, isAuthenticated, fetchAccessToken]
+          [
+            isSessionPending,
+            isAwaitingSession,
+            isAuthenticated,
+            fetchAccessToken,
+          ]
         );
       },
     // initialToken is only read when the hook first mounts.

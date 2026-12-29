@@ -1,6 +1,6 @@
 import { useConvexAuth } from "convex/react";
 import { act, create } from "react-test-renderer";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthClient } from "./index.js";
 
 (
@@ -247,5 +247,134 @@ describe("ConvexBetterAuthProvider", () => {
 
     expect([a, b]).toEqual(["token-2", "token-2"]);
     expect(token).toHaveBeenCalledTimes(1);
+  });
+
+  // Better Auth reports a signed-out refetch as `isPending: true`, whatever
+  // started it. These run the real client, so they also catch a change there.
+  describe("with a signed-out Better Auth client", () => {
+    const setupRealClient = async () => {
+      // The client only fetches and listens for tab focus in a browser.
+      const browser = Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+      });
+      vi.stubGlobal("window", browser);
+      vi.stubGlobal("document", browser);
+      vi.resetModules();
+      const { createAuthClient } = await import("better-auth/react");
+      const { convexClient } = await import("../client/plugins/index.js");
+      const { ConvexBetterAuthProvider } = await import("./index.js");
+
+      const server = { session: null as { id: string } | null };
+      const held: (() => void)[] = [];
+      const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(
+          input instanceof Request ? input.url : input
+        ).pathname.replace("/api/auth", "");
+        if (path === "/sign-in/email") {
+          server.session = { id: "session-a" };
+          return Response.json({ user: { id: "user-a" } });
+        }
+        if (path === "/convex/token") {
+          return Response.json({ token: convexJwt("session-a") });
+        }
+        await new Promise<void>((resolve) => held.push(resolve));
+        return Response.json(
+          server.session && {
+            session: server.session,
+            user: { id: "user-a" },
+          }
+        );
+      });
+      const authClient = createAuthClient({
+        baseURL: "http://localhost:3000",
+        fetchOptions: { customFetchImpl: fetchImpl },
+        plugins: [convexClient()],
+      });
+      const authStates: AuthState[] = [];
+      const Probe = () => {
+        authStates.push(useConvexAuth());
+        return null;
+      };
+      const { client } = createClient();
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(
+          <ConvexBetterAuthProvider authClient={authClient} client={client}>
+            <Probe />
+          </ConvexBetterAuthProvider>
+        );
+      });
+      const sessionRequested = () =>
+        act(() => vi.waitFor(() => expect(held).toHaveLength(1)));
+      const answerSession = () =>
+        act(async () => {
+          held.shift()!();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      await sessionRequested();
+      return {
+        answerSession,
+        authClient,
+        authStates,
+        focusTab: () => browser.dispatchEvent(new Event("visibilitychange")),
+        lastAuthState: () => authStates[authStates.length - 1],
+        sessionRequested,
+        unmount: () => act(async () => renderer.unmount()),
+      };
+    };
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("stays loaded while a returning tab re-checks the session", async () => {
+      const t = await setupRealClient();
+      expect(t.lastAuthState()?.isLoading).toBe(true);
+      await t.answerSession();
+      expect(t.lastAuthState()).toMatchObject({
+        isLoading: false,
+        isAuthenticated: false,
+      });
+      const seen = t.authStates.length;
+
+      t.focusTab();
+      await t.sessionRequested();
+      await t.answerSession();
+
+      expect(t.authStates.slice(seen)).not.toContainEqual(
+        expect.objectContaining({ isLoading: true })
+      );
+      expect(t.lastAuthState()?.isAuthenticated).toBe(false);
+      await t.unmount();
+    });
+
+    it("is loading after sign-in until the new session is known", async () => {
+      const t = await setupRealClient();
+      await t.answerSession();
+      // An earlier re-check must not hide the loading state of a sign-in.
+      t.focusTab();
+      await t.sessionRequested();
+      await t.answerSession();
+
+      await act(async () => {
+        await t.authClient.signIn.email({ email: "a@b.c", password: "pw" });
+      });
+      await t.sessionRequested();
+      expect(t.lastAuthState()).toMatchObject({
+        isLoading: true,
+        isAuthenticated: false,
+      });
+      const seen = t.authStates.length;
+      await t.answerSession();
+
+      expect(t.lastAuthState()).toMatchObject({
+        isLoading: false,
+        isAuthenticated: true,
+      });
+      expect(t.authStates.slice(seen)).not.toContainEqual(
+        expect.objectContaining({ isLoading: false, isAuthenticated: false })
+      );
+      await t.unmount();
+    });
   });
 });
